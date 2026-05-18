@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2D Платформер</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+background: #0a0a1a;
+display: flex;
+justify-content: center;
+align-items: center;
+height: 100vh;
+overflow: hidden;
+font-family: 'Segoe UI', Tahoma, sans-serif;
+}
+canvas {
+border: 2px solid #333;
+border-radius: 4px;
+box-shadow: 0 0 30px rgba(100, 140, 255, 0.15);
+}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+canvas.width = 960;
+canvas.height = 540;
+
+// ─── Ввод ────────────────────────────────────────────────
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; e.preventDefault(); });
+
+// ─── Игровые константы ───────────────────────────────────
+const GRAVITY = 1400;
+const JUMP_VEL = -520;
+const ACCEL = 1800;
+const MAX_SPEED = 340;
+const FRICTION = 1100;
+const FAST_FALL_SPEED = 600;
+const COIN_RADIUS = 12;
+
+// ─── Уровень ─────────────────────────────────────────────
+const LEVEL_WIDTH = 4800;
+
+const platforms = [
+  // Стартовая площадка
+  { x: 0, y: 440, w: 400, h: 24, color: '#4a9e5c' },
+  // Серия ступеней вверх
+  { x: 480, y: 370, w: 160, h: 20, color: '#4a8e5c' },
+  { x: 720, y: 300, w: 180, h: 20, color: '#4a8e5c' },
+  { x: 1000, y: 350, w: 200, h: 20, color: '#4a8e5c' },
+  // Длинная платформа с монетами
+  { x: 1280, y: 280, w: 320, h: 20, color: '#5a9e6c' },
+  // Нижний мост
+  { x: 1680, y: 420, w: 260, h: 24, color: '#4a9e5c' },
+  // Платформы-прыжки
+  { x: 2020, y: 340, w: 140, h: 20, color: '#4a8e5c' },
+  { x: 2240, y: 260, w: 140, h: 20, color: '#4a8e5c' },
+  { x: 2460, y: 340, w: 140, h: 20, color: '#4a8e5c' },
+  // Длинная средняя платформа
+  { x: 2700, y: 280, w: 380, h: 20, color: '#5a9e6c' },
+  // Нижняя зона
+  { x: 3160, y: 420, w: 300, h: 24, color: '#4a9e5c' },
+  // Высокие платформы
+  { x: 3540, y: 310, w: 160, h: 20, color: '#4a8e5c' },
+  { x: 3780, y: 230, w: 180, h: 20, color: '#4a8e5c' },
+  // Финишная площадка
+  { x: 4040, y: 340, w: 260, h: 24, color: '#6ab87c' },
+  // Земля-пол под финишем
+  { x: 4040, y: 500, w: 260, h: 40, color: '#3a7e4c' },
+];
+
+const coinData = [
+  { x: 550, y: 330 },
+  { x: 790, y: 260 },
+  { x: 1080, y: 310 },
+  { x: 1340, y: 240 },
+  { x: 1420, y: 240 },
+  { x: 1500, y: 240 },
+  { x: 1760, y: 380 },
+  { x: 2080, y: 300 },
+  { x: 2300, y: 220 },
+  { x: 2520, y: 300 },
+  { x: 2780, y: 240 },
+  { x: 2860, y: 240 },
+  { x: 2940, y: 240 },
+  { x: 3260, y: 380 },
+  { x: 3340, y: 380 },
+  { x: 3600, y: 270 },
+  { x: 3850, y: 190 },
+];
+
+let coins = [];
+let player, camera, score, gameState, winTimer, particles;
+
+function resetGame() {
+  player = {
+    x: 80, y: 380,
+    w: 32, h: 40,
+    vx: 0, vy: 0,
+    onGround: false,
+    crouching: false,
+    facing: 1,
+    jumpHeld: false
+  };
+  camera = { x: 0, y: 0 };
+  score = 0;
+  gameState = 'playing'; // 'playing', 'won'
+  winTimer = 0;
+  particles = [];
+  coins = coinData.map(c => ({ x: c.x, y: c.y, collected: false, bobOffset: Math.random() * Math.PI * 2 }));
+}
+
+resetGame();
+
+// ─── Частицы ─────────────────────────────────────────────
+function spawnParticles(x, y, color, count) {
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      x, y,
+      vx: (Math.random() - 0.5) * 300,
+      vy: (Math.random() - 0.5) * 300 - 100,
+      life: 0.5 + Math.random() * 0.5,
+      maxLife: 0.5 + Math.random() * 0.5,
+      size: 2 + Math.random() * 4,
+      color
+    });
+  }
+}
+
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 400 * dt;
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    const alpha = p.life / p.maxLife;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x - camera.x, p.y - camera.y, p.size * alpha, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ─── AABB коллизия ───────────────────────────────────────
+function aabb(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+// ─── Обновление ──────────────────────────────────────────
+function update(dt) {
+  if (gameState === 'won') {
+    winTimer += dt;
+    updateParticles(dt);
+    return;
+  }
+
+  // Ввод по горизонтали
+  let moveInput = 0;
+  if (keys['KeyA'] || keys['ArrowLeft']) { moveInput -= 1; player.facing = -1; }
+  if (keys['KeyD'] || keys['ArrowRight']) { moveInput += 1; player.facing = 1; }
+
+  const isCrouching = keys['KeyS'] && player.onGround;
+  player.crouching = isCrouching;
+
+  // Ускорение / замедление
+  if (moveInput !== 0) {
+    player.vx += moveInput * ACCEL * dt;
+    player.vx = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, player.vx));
+  } else {
+    // Трение
+    if (player.vx > 0) {
+      player.vx = Math.max(0, player.vx - FRICTION * dt);
+    } else {
+      player.vx = Math.min(0, player.vx + FRICTION * dt);
+    }
+  }
+
+  // Прыжок
+  if ((keys['KeyW'] || keys['ArrowUp'] || keys['Space']) && player.onGround && !player.jumpHeld) {
+    player.vy = JUMP_VEL;
+    player.onGround = false;
+    player.jumpHeld = true;
+    spawnParticles(player.x + player.w / 2, player.y + player.h, '#ffffff', 8);
+  }
+  if (!(keys['KeyW'] || keys['ArrowUp'] || keys['Space'])) {
+    player.jumpHeld = false;
+  }
+
+  // Быстрое падение
+  if (keys['KeyS'] && !player.onGround) {
+    player.vy = Math.max(player.vy, FAST_FALL_SPEED);
+  }
+
+  // Гравитация
+  player.vy += GRAVITY * dt;
+  if (player.vy > 800) player.vy = 800;
+
+  // ─ Движение по X и коллизии
+  player.x += player.vx * dt;
+
+  // Границы уровня
+  if (player.x < 0) { player.x = 0; player.vx = 0; }
+  if (player.x + player.w > LEVEL_WIDTH) { player.x = LEVEL_WIDTH - player.w; player.vx = 0; }
+
+  for (const plat of platforms) {
+    if (aabb(player.x, player.y, player.w, player.h, plat.x, plat.y, plat.w, plat.h)) {
+      if (player.vx > 0) {
+        player.x = plat.x - player.w;
+      } else if (player.vx < 0) {
+        player.x = plat.x + plat.w;
+      }
+      player.vx = 0;
+    }
+  }
+
+  // ─ Движение по Y и коллизии
+  player.y += player.vy * dt;
+  player.onGround = false;
+
+  for (const plat of platforms) {
+    if (aabb(player.x, player.y, player.w, player.h, plat.x, plat.y, plat.w, plat.h)) {
+      if (player.vy > 0) {
+        // Приземление сверху
+        player.y = plat.y - player.h;
+        player.vy = 0;
+        player.onGround = true;
+      } else if (player.vy < 0) {
+        // Удар головой снизу
+        player.y = plat.y + plat.h;
+        player.vy = 0;
+      }
+    }
+  }
+
+  // ─ Падение за экран
+  if (player.y > canvas.height + 100) {
+    spawnParticles(player.x + player.w / 2, player.y - 50, '#ff4444', 20);
+    resetGame();
+    return;
+  }
+
+  // ─ Монеты
+  const px = player.x + player.w / 2;
+  const py = player.y + player.h / 2;
+  for (const coin of coins) {
+    if (coin.collected) continue;
+    const cy = coin.y + Math.sin(performance.now() / 400 + coin.bobOffset) * 5;
+    const dx = px - coin.x;
+    const dy = py - cy;
+    if (Math.sqrt(dx * dx + dy * dy) < COIN_RADIUS + 18) {
+      coin.collected = true;
+      score++;
+      spawnParticles(coin.x, cy, '#ffd700', 12);
+    }
+  }
+
+  // ─ Финиш
+  if (player.x > 4120 && player.x < 4280 && player.y > 240 && player.y < 400) {
+    gameState = 'won';
+    spawnParticles(4160, 300, '#44ff88', 40);
+    spawnParticles(4160, 300, '#ffdd44', 30);
+  }
+
+  // ─ Камера
+  const targetCamX = player.x - canvas.width / 2 + player.w / 2;
+  const targetCamY = player.y - canvas.height / 2 + player.h / 2;
+  camera.x += (targetCamX - camera.x) * 5 * dt;
+  camera.y += (targetCamY - camera.y) * 4 * dt;
+  camera.x = Math.max(0, Math.min(LEVEL_WIDTH - canvas.width, camera.x));
+  camera.y = Math.max(-80, Math.min(200, camera.y));
+
+  updateParticles(dt);
+}
+
+// ─── Отрисовка ───────────────────────────────────────────
+function drawBackground() {
+  // Градиентный фон
+  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  grad.addColorStop(0, '#1a1a3e');
+  grad.addColorStop(0.6, '#1e2a4a');
+  grad.addColorStop(1, '#152238');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Звёзды (параллакс)
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  const stars = [
+    [50,30],[120,80],[250,20],[400,60],[550,40],[700,90],[850,25],[1000,55],
+    [150,110],[350,95],[600,100],[800,70],[920,45],[1100,80],[300,50],
+    [480,15],[680,35],[780,65],[950,100],[200,130],[500,120]
+  ];
+  for (const [sx, sy] of stars) {
+    const px = ((sx - camera.x * 0.1) % (canvas.width + 100) + canvas.width + 100) % (canvas.width + 100);
+    const py = sy - camera.y * 0.05;
+    const size = 1 + (sx % 3) * 0.5;
+    ctx.beginPath();
+    ctx.arc(px, py, size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Далёкие горы (параллакс)
+  ctx.fillStyle = '#1a2845';
+  for (let i = 0; i < 8; i++) {
+    const mx = i * 300 - (camera.x * 0.15) % 300;
+    const mh = 80 + (i % 3) * 50;
+    ctx.beginPath();
+    ctx.moveTo(mx, canvas.height);
+    ctx.lineTo(mx + 150, canvas.height - mh);
+    ctx.lineTo(mx + 300, canvas.height);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#1e3050';
+  for (let i = 0; i < 10; i++) {
+    const mx = i * 220 - (camera.x * 0.25) % 220;
+    const mh = 50 + (i % 4) * 30;
+    ctx.beginPath();
+    ctx.moveTo(mx, canvas.height);
+    ctx.lineTo(mx + 110, canvas.height - mh);
+    ctx.lineTo(mx + 220, canvas.height);
+    ctx.fill();
+  }
+}
+
+function drawPlatforms() {
+  for (const plat of platforms) {
+    const sx = plat.x - camera.x;
+    const sy = plat.y - camera.y;
+    if (sx + plat.w < -10 || sx > canvas.width + 10) continue;
+
+    // Тень
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(sx + 3, sy + 3, plat.w, plat.h);
+
+    // Основная часть
+    ctx.fillStyle = plat.color;
+    ctx.fillRect(sx, sy, plat.w, plat.h);
+
+    // Верхняя грань (светлая)
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    ctx.fillRect(sx, sy, plat.w, 3);
+
+    // Нижняя грань (тёмная)
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(sx, sy + plat.h - 3, plat.w, 3);
+
+    // Трава сверху (для земляных платформ)
+    if (plat.h >= 20) {
+      ctx.fillStyle = '#6cc47c';
+      ctx.fillRect(sx, sy, plat.w, 4);
+      ctx.fillStyle = '#7ed48c';
+      for (let gx = sx; gx < sx + plat.w; gx += 12) {
+        ctx.fillRect(gx, sy - 2, 4, 3);
+      }
+    }
+  }
+}
+
+function drawCoins() {
+  const time = performance.now() / 400;
+  for (const coin of coins) {
+    if (coin.collected) continue;
+    const cx = coin.x - camera.x;
+    const cy = coin.y + Math.sin(time + coin.bobOffset) * 5 - camera.y;
+
+    if (cx < -20 || cx > canvas.width + 20) continue;
+
+    // Свечение
+    ctx.fillStyle = 'rgba(255, 215, 0, 0.15)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, COIN_RADIUS + 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Монета
+    ctx.fillStyle = '#ffd700';
+    ctx.beginPath();
+    ctx.arc(cx, cy, COIN_RADIUS, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Блик
+    ctx.fillStyle = 'rgba(255, 255, 200, 0.6)';
+    ctx.beginPath();
+    ctx.arc(cx - 3, cy - 3, COIN_RADIUS * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Обводка
+    ctx.strokeStyle = '#cc9900';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, COIN_RADIUS, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+function drawPlayer() {
+  const sx = player.x - camera.x;
+  const sy = player.y - camera.y;
+  const pw = player.crouching ? player.w + 4 : player.w;
+  const ph = player.crouching ? player.h * 0.6 : player.h;
+  const dy = player.crouching ? player.h - ph : 0;
+
+  // Тень
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(sx + pw / 2 + 2, sy + ph + 2, pw / 2 + 4, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Тело
+  const bodyGrad = ctx.createLinearGradient(sx, sy + dy, sx, sy + dy + ph);
+  bodyGrad.addColorStop(0, '#5599ff');
+  bodyGrad.addColorStop(1, '#3366cc');
+  ctx.fillStyle = bodyGrad;
+
+  // Скруглённый прямоугольник
+  const r = 6;
+  ctx.beginPath();
+  ctx.moveTo(sx + r, sy + dy);
+  ctx.lineTo(sx + pw - r, sy + dy);
+  ctx.quadraticCurveTo(sx + pw, sy + dy, sx + pw, sy + dy + r);
+  ctx.lineTo(sx + pw, sy + dy + ph - r);
+  ctx.quadraticCurveTo(sx + pw, sy + dy + ph, sx + pw - r, sy + dy + ph);
+  ctx.lineTo(sx + r, sy + dy + ph);
+  ctx.quadraticCurveTo(sx, sy + dy + ph, sx, sy + dy + ph - r);
+  ctx.lineTo(sx, sy + dy + r);
+  ctx.quadraticCurveTo(sx, sy + dy, sx + r, sy + dy);
+  ctx.fill();
+
+  // Блик
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  ctx.fillRect(sx + 4, sy + dy + 3, pw - 8, ph * 0.3);
+
+  // Глаза
+  const eyeY = sy + dy + ph * 0.3;
+  const eyeOffsetX = player.facing * 4;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.ellipse(sx + pw / 2 - 6 + eyeOffsetX, eyeY, 5, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(sx + pw / 2 + 6 + eyeOffsetX, eyeY, 5, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Зрачки
+  const pupilOff = player.facing * 2;
+  ctx.fillStyle = '#223';
+  ctx.beginPath();
+  ctx.arc(sx + pw / 2 - 6 + eyeOffsetX + pupilOff, eyeY + 1, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(sx + pw / 2 + 6 + eyeOffsetX + pupilOff, eyeY + 1, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawFinishFlag() {
+  const fx = 4160 - camera.x;
+  const fy = 340 - camera.y;
+
+  if (fx < -60 || fx > canvas.width + 60) return;
+
+  // Столб
+  ctx.fillStyle = '#ccc';
+  ctx.fillRect(fx - 2, fy - 120, 4, 120);
+
+  // Флаг (развевается)
+  const time = performance.now() / 300;
+  ctx.fillStyle = '#ff4466';
+  ctx.beginPath();
+  ctx.moveTo(fx + 2, fy - 120);
+  ctx.quadraticCurveTo(fx + 30 + Math.sin(time) * 5, fy - 110, fx + 50, fy - 100);
+  ctx.lineTo(fx + 2, fy - 80);
+  ctx.fill();
+
+  // Звёздочка на флаге
+  ctx.fillStyle = '#ffdd44';
+  ctx.beginPath();
+  ctx.arc(fx + 24, fy - 100, 5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Основание
+  ctx.fillStyle = '#888';
+  ctx.fillRect(fx - 8, fy - 4, 16, 4);
+}
+
+function drawHUD() {
+  // Счёт
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath();
+  ctx.roundRect(10, 10, 140, 40, 8);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 20px "Segoe UI", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`🪙 ${score}`, 24, 31);
+
+  // Подсказка
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.roundRect(canvas.width - 260, 10, 250, 40, 8);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = '14px "Segoe UI", sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText('W/A/D — движение, S — падение', canvas.width - 20, 31);
+
+  // Прогресс-бар
+  const progress = Math.min(1, player.x / 4160);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.roundRect(canvas.width / 2 - 100, 12, 200, 12, 6);
+  ctx.fill();
+
+  ctx.fillStyle = '#44dd88';
+  ctx.beginPath();
+  ctx.roundRect(canvas.width / 2 - 100, 12, 200 * progress, 12, 6);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.font = '9px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('ПРОГРЕСС', canvas.width / 2, 20);
+}
+
+function drawWinScreen() {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.fillStyle = '#44ff88';
+  ctx.font = 'bold 48px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🎉 ПОБЕДА!', canvas.width / 2, canvas.height / 2 - 30);
+
+  ctx.fillStyle = '#ffd700';
+  ctx.font = 'bold 24px "Segoe UI", sans-serif';
+  ctx.fillText(`Монет собрано: ${score}`, canvas.width / 2, canvas.height / 2 + 20);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.font = '18px "Segoe UI", sans-serif';
+  ctx.fillText('Нажмите R для перезапуска', canvas.width / 2, canvas.height / 2 + 60);
+
+  if (keys['KeyR']) resetGame();
+}
+
+// ─── Игровой цикл ────────────────────────────────────────
+let lastTime = performance.now();
+
+function gameLoop(now) {
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  dt = Math.min(dt, 0.05); // ограничение
+
+  update(dt);
+
+  drawBackground();
+  drawPlatforms();
+  drawCoins();
+  drawFinishFlag();
+  drawParticles();
+  drawPlayer();
+  drawHUD();
+
+  if (gameState === 'won') drawWinScreen();
+
+  requestAnimationFrame(gameLoop);
+}
+
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
